@@ -1,0 +1,70 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: Mattermost-ops
+    receivers:
+      - uid: mm-alerts
+        type: mattermost
+        settings:
+          url: $__env{MM_WEBHOOK_URL}
+        disableResolveMessage: false
+
+policies:
+  - orgId: 1
+    receiver: Mattermost-ops
+    group_by: ["alertname"]
+    group_wait: 10s
+    group_interval: 1m
+    repeat_interval: 3h
+
+groups:
+  - orgId: 1
+    name: uptime
+    folder: Observability
+    interval: 30s
+    rules:
+      - uid: scrape-target-down
+        title: Scrape target is down
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "Цель недоступна: {{ $labels.job }} / {{ $labels.instance }}"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, expr: "up == bool 0", instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: inventory-db-down
+        title: Inventory DB is down
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "inv-db не отвечает (pg_up == 0)"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, expr: "pg_up == bool 0", instant: true }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

@@ -1,0 +1,64 @@
+name: Monitoring stack — validate, deploy, verify
+
+on:
+  push:
+    branches: [monitoring]
+  workflow_dispatch:
+
+env:
+  PROM_IMAGE: prom/prometheus:v2.53.0
+
+jobs:
+  monitoring:
+    runs-on: self-hosted
+    env:
+      PG_EXPORTER_PASSWORD: ${{ secrets.PG_EXPORTER_PASSWORD }}
+      GRAFANA_PASSWORD: ${{ secrets.GRAFANA_PASSWORD }}
+      MM_WEBHOOK_URL: ${{ secrets.MM_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: promtool — main config
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+            "$PROM_IMAGE" check config /etc/prometheus/prometheus.yml
+
+      - name: promtool — alert rules
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/monitoring/prometheus/alerts:/rules:ro" \
+            "$PROM_IMAGE" check rules /rules/host.yml /rules/docker.yml
+
+      - name: Compose file syntax
+        run: docker compose -f monitoring/docker-compose.monitoring.yml config -q
+
+      - name: Download dashboards if repo has none
+        run: |
+          if ! ls monitoring/grafana/dashboards/*.json >/dev/null 2>&1; then
+            ./scripts/fetch-dashboards.sh
+          fi
+
+      - name: Start (or update) the stack
+        run: |
+          docker compose -f monitoring/docker-compose.monitoring.yml up -d --remove-orphans
+
+      - name: Wait until every Prometheus target is up
+        run: |
+          for n in $(seq 1 15); do
+            BAD=$(curl -sf http://localhost:9091/api/v1/targets \
+              | jq '[.data.activeTargets[] | select(.health != "up")] | length' || echo 99)
+            if [ "$BAD" = "0" ]; then echo "all targets are up"; exit 0; fi
+            echo "attempt $n: $BAD target(s) not ready"; sleep 10
+          done
+          curl -sf http://localhost:9091/api/v1/targets \
+            | jq '.data.activeTargets[] | select(.health != "up") | {job: .labels.job, error: .lastError}'
+          exit 1
+
+      - name: Grafana health and dashboards
+        run: |
+          curl -sf http://localhost:3001/api/health > /dev/null
+          N=$(curl -sf -u "admin:${GRAFANA_PASSWORD:-admin}" \
+                "http://localhost:3001/api/search?type=dash-db" | jq length)
+          echo "dashboards found: $N"
+          test "$N" -ge 3

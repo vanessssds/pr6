@@ -1,0 +1,78 @@
+name: monitoring
+
+services:
+  prom:
+    image: prom/prometheus:v2.53.0
+    container_name: prom
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=10d
+      - --web.enable-lifecycle
+    ports: ["9091:9090"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts:/etc/prometheus/alerts:ro
+      - prom_data:/prometheus
+    networks: [mon_net, inv_backend]
+    restart: always
+
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    container_name: grafana
+    ports: ["3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      MM_WEBHOOK_URL: ${MM_WEBHOOK_URL:-http://mattermost:8065/hooks/REPLACE_ME}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prom]
+    networks: [mon_net, mattermost_network]   # нужна связь с Mattermost для вебхука
+    restart: always
+
+  node-exp:
+    image: prom/node_exporter:v1.8.1
+    container_name: node-exp
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes: ["/:/host:ro,rslave"]
+    networks: [mon_net]
+    restart: always
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    ports: ["8081:8080"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    privileged: true
+    networks: [mon_net]
+    restart: always
+
+  pg-exp:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: pg-exp
+    environment:
+      DATA_SOURCE_NAME: postgresql://metrics_ro:${PG_EXPORTER_PASSWORD}@inv-db:5432/${DB_NAME:-libdb}?sslmode=disable
+    networks: [mon_net, inv_backend]
+    restart: always
+
+networks:
+  mon_net:
+  inv_backend:
+    external: true
+    name: ${APP_NET_NAME:-inventory_backend}
+  mattermost_network:
+    external: true
+    name: ${MM_NET_NAME:-mattermost_network}
+
+volumes:
+  prom_data:
+  grafana_data:

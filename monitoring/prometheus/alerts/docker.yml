@@ -1,0 +1,24 @@
+groups:
+  - name: docker-and-db-rules
+    rules:
+      - alert: ExporterDown
+        expr: up{job=~"cadvisor|postgres"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Экспортёр метрик недоступен"
+          description: "{{ $labels.job }} ({{ $labels.instance }}) не отвечает"
+      - alert: InventoryDbDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "inv-db недоступна"
+          description: "pg-exporter не может подключиться к inv-db"
+      - alert: TooManyDbSessions
+        expr: sum(pg_stat_activity_count) > 40
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Слишком много сессий в PostgreSQL"
+          description: "Сейчас {{ $value }} активных соединений"

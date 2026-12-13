@@ -1,0 +1,24 @@
+groups:
+  - name: host-rules
+    rules:
+      - alert: NodeExporterUnreachable
+        expr: up{job="node"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Сервер не отдаёт метрики"
+          description: "node-exporter молчит больше минуты"
+      - alert: CpuBusy
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Процессор загружен"
+          description: "CPU выше 85% дольше 5 минут"
+      - alert: RootDiskLow
+        expr: 100 * node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 15
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Заканчивается место на диске"
+          description: "На корневом разделе осталось меньше 15%"
